@@ -1,7 +1,7 @@
 ## Embedded-CCTV-Project
 라즈베리파이 기반 초음파 센서, 버저, 웹 스트리밍이 포함된 cctv 프로젝트
 
-# CCTV_stream.cc 파일 사용법
+# CCTV_stream.cc 파일 설명
 **코드의 순서:**
 ## 1. 초기대기 (`Signal = 0`) 
 * 외부프로그램/ 서버 시작: /tmp/cam_signal 의 값이 0
