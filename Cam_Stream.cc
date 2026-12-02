@@ -13,9 +13,9 @@
 
 // 기본 설정 상수
 constexpr int CAM_INDEX = 0;        // ls /dev/video* 확인 후 0 또는 3으로 변경
-constexpr int PORT = 8080;
-constexpr int DEFAULT_WIDTH = 640;
-constexpr int DEFAULT_HEIGHT = 480;
+constexpr int PORT = 8080;          // Port Setting
+constexpr int DEFAULT_WIDTH = 640;  // Video Width
+constexpr int DEFAULT_HEIGHT = 480; // Video Hight
 const char* SIGNAL_FILE = "/tmp/cam_signal";
 
 int g_frame_width = DEFAULT_WIDTH;
