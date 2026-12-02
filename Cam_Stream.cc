@@ -11,13 +11,15 @@
 #include <cstdlib>
 #include <iostream>
 
-// 코드의 사용법, 변수 사용법은 README.md 파일을 참고
-
 // 기본 설정 상수
-constexpr int CAM_INDEX = 0;        // ls /dev/video* 확인 후 0 또는 3으로 변경
-constexpr int PORT = 8080;          // Port Setting
-constexpr int DEFAULT_WIDTH = 640;  // Video Width
-constexpr int DEFAULT_HEIGHT = 480; // Video Hight
+constexpr int CAM_INDEX = 0;            // ls /dev/video* 확인 후 0 또는 3으로 변경
+constexpr int PORT = 8080;
+constexpr int DEFAULT_WIDTH = 640;
+constexpr int DEFAULT_HEIGHT = 480;
+constexpr int JPEG_QUALITY = 75;        // JPEG 압축 화질 (0~100)
+constexpr int FRAME_INTERVAL_MS = 33;   // 프레임 전송 주기 (33ms ≈ 30fps, 66ms ≈ 15fps)
+constexpr int LISTEN_BACKLOG = 16;      // 동시 대기 소켓 큐 크기
+constexpr size_t REQ_BUF_SIZE = 2048;   // HTTP 요청 헤더 수신 버퍼 크기 (bytes)
 const char* SIGNAL_FILE = "/tmp/cam_signal";
 
 int g_frame_width = DEFAULT_WIDTH;
@@ -39,8 +41,8 @@ std::string read_html() {
 
 // shortcut: 단일 클라이언트 처리용 경량 HTTP 핸들러 (동시 다수 접속 시 공유 버퍼 구조 필요)
 void handle_client(int client_sock) {
-    char buf[1024] = {0};
-    if (read(client_sock, buf, sizeof(buf) - 1) <= 0) {
+    char buf[REQ_BUF_SIZE] = {0};
+    if (read(client_sock, buf, REQ_BUF_SIZE - 1) <= 0) {
         close(client_sock);
         return;
     }
@@ -52,6 +54,13 @@ void handle_client(int client_sock) {
                           std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
         send(client_sock, res.c_str(), res.size(), MSG_NOSIGNAL);
     } 
+    else if (req.find("POST /stop") == 0) {
+        std::ofstream f(SIGNAL_FILE);
+        f << "0";
+        f.close();
+        std::string res = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+        send(client_sock, res.c_str(), res.size(), MSG_NOSIGNAL);
+    }
     else if (req.find("GET /stream") == 0) {
         if (read_signal() != 1) {
             std::string res = "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n";
@@ -79,7 +88,7 @@ void handle_client(int client_sock) {
         std::vector<uchar> jpg;
         while (read_signal() == 1) {
             if (!cap.read(frame) || frame.empty()) break;
-            cv::imencode(".jpg", frame, jpg, {cv::IMWRITE_JPEG_QUALITY, 75});
+            cv::imencode(".jpg", frame, jpg, {cv::IMWRITE_JPEG_QUALITY, JPEG_QUALITY});
 
             std::string part = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
                                std::to_string(jpg.size()) + "\r\n\r\n";
@@ -87,7 +96,7 @@ void handle_client(int client_sock) {
             if (send(client_sock, jpg.data(), jpg.size(), MSG_NOSIGNAL) <= 0) break;
             if (send(client_sock, "\r\n", 2, MSG_NOSIGNAL) <= 0) break;
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(33)); // ~30fps
+            std::this_thread::sleep_for(std::chrono::milliseconds(FRAME_INTERVAL_MS));
         }
         cap.release();
     } 
@@ -118,8 +127,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 자체 검증: 신호 파일 파싱 및 해상도 유효성 체크
+    // 자체 검증: 상수 범위 및 신호 파일 파싱 테스트
     {
+        assert(FRAME_INTERVAL_MS > 0 && LISTEN_BACKLOG > 0 && REQ_BUF_SIZE >= 512);
         assert(g_frame_width > 0 && g_frame_height > 0);
         std::ofstream t(SIGNAL_FILE); t << "1"; t.close();
         assert(read_signal() == 1);
@@ -139,7 +149,7 @@ int main(int argc, char* argv[]) {
     addr.sin_port = htons(PORT);
 
     bind(server_fd, (struct sockaddr*)&addr, sizeof(addr));
-    listen(server_fd, 5);
+    listen(server_fd, LISTEN_BACKLOG);
 
     while (true) {
         int client_sock = accept(server_fd, nullptr, nullptr);
