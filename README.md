@@ -5,11 +5,14 @@
 
 **설정 방법**
 ## 코드 변수
-`CAM_INDEX` : 연결된 웹캠 장치 번호 (`/dev/video0`, `/dev/video3`) 
-`PORT` : 웹 서버 접속 포트
-`DEFAULT_WIDTH`, `DEFAULT_HEIGHT` : 기본 해상도 설정
-`IMWRITE_JPEG_QUALITY`	: JPEG 압축 화질(0~100). 낮추면(50~60) 네트워크 대역폭과 CPU 부하가 줄고, 높이면(85~95) 화질이 선명해짐.
-
+* `CAM_INDEX` : 연결된 웹캠 장치 번호 (`/dev/video0`, `/dev/video3`) 
+* `PORT` : 웹 서버 접속 포트
+* `DEFAULT_WIDTH`, `DEFAULT_HEIGHT` : 기본 해상도 설정
+* `IMWRITE_JPEG_QUALITY`	: JPEG 압축 화질(0~100). 낮추면(50~60) 네트워크 대역폭과 CPU 부하가 줄고, 높이면(85~95) 화질이 선명해짐
+* `SIGNAL_FILE`:	(`/tmp/cam_signal`)	외부 프로그램과 신호를 주고받는 IPC 파일 경로. 다중 카메라 운영 시 카메라별 경로 분리 필요
+* `FRAME_INTERVAL_MS` : 프레임 전송 간격(ms). CPU 점유율이나 네트워크 대역폭을 아끼려면 66(약 15fps) 또는 100(약 10fps)으로 변경
+* `LISTEN_BACKLOG`: listen() 함수의 연결 대기 큐 크기
+* `REQ_BUF_SIZE`: 클라이언트 요청 헤더를 읽는 스택 버퍼 크기
 
 **코드의 순서:**
 ## 1. 초기대기 (`Signal = 0`) 
