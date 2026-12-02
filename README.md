@@ -2,6 +2,15 @@
 라즈베리파이 기반 초음파 센서, 버저, 웹 스트리밍이 포함된 cctv 프로젝트
 
 # CCTV_stream.cc 파일 설명
+
+**설정 방법**
+## 코드 변수
+`CAM_INDEX` : 연결된 웹캠 장치 번호 (`/dev/video0`, `/dev/video3`) 
+`PORT` : 웹 서버 접속 포트
+`DEFAULT_WIDTH`, `DEFAULT_HEIGHT` : 기본 해상도 설정
+`IMWRITE_JPEG_QUALITY`	: JPEG 압축 화질(0~100). 낮추면(50~60) 네트워크 대역폭과 CPU 부하가 줄고, 높이면(85~95) 화질이 선명해짐.
+
+
 **코드의 순서:**
 ## 1. 초기대기 (`Signal = 0`) 
 * 외부프로그램/ 서버 시작: /tmp/cam_signal 의 값이 0
