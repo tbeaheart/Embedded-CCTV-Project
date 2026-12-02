@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <iostream>
 
+// 코드의 사용법, 변수 사용법은 README.md 파일을 참고
+
 // 기본 설정 상수
 constexpr int CAM_INDEX = 0;        // ls /dev/video* 확인 후 0 또는 3으로 변경
 constexpr int PORT = 8080;          // Port Setting
