@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>RPi4 Local Stream</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      background-color: #E3F2FD; /* 단색 파스텔 연한 하늘색 */
+      color: #37474F;
+      text-align: center;
+      margin: 0;
+      padding: 36px 16px;
+    }
+    h1 {
+      margin: 0 0 12px 0;
+      font-size: 2rem;
+      color: #263238;
+    }
+    .status {
+      font-size: 1.05rem;
+      font-weight: bold;
+      margin-bottom: 20px;
+      color: #546E7A;
+    }
+    .video-frame {
+      display: block;              /* 송출 여부와 무관하게 항상 표시 */
+      width: 90vw;
+      max-width: 1280px;
+      margin: 0 auto 24px auto;
+      padding: 6px;                  /* 바깥쪽 흰색 보더 두께 */
+      background-color: #FFFFFF;     /* 1차 보더: 흰색 */
+      border: 4px solid #CFD8DC;     /* 2차 보더: 연한 회색 (2톤 구성) */
+      border-radius: 20px;
+      box-sizing: border-box;
+    }
+    .screen {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background-color: #000000;     /* 비송출 시 검은 화면 유지 */
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    img {
+      display: none;                 /* 송출 시에만 표시 */
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .btn-stop {
+      display: none;
+      background-color: #FF8A80;     /* 단색 파스텔 빨간색 */
+      color: #FFFFFF;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 28px;
+      font-size: 1rem;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .btn-stop:hover {
+      background-color: #FF5252;
+    }
+  </style>
+</head>
+<body>
+  <h1>실시간 송출 화면</h1>
+  <div class="status" id="status">상태 확인 중...</div>
+
+  <div class="video-frame">
+    <div class="screen">
+      <img id="cam" alt="Webcam Stream" />
+    </div>
+  </div>
+
+  <button class="btn-stop" id="stopBtn" onclick="stopStream()">스트림 종료</button>
+
+  <script>
+    const img = document.getElementById('cam');
+    const status = document.getElementById('status');
+    const stopBtn = document.getElementById('stopBtn');
+    let streaming = false;
+
+    function setOffUI(msg) {
+      img.src = '';
+      img.style.display = 'none';
+      stopBtn.style.display = 'none';
+      status.textContent = msg;
+      streaming = false;
+    }
+
+    async function stopStream() {
+      try {
+        await fetch('/stop', { method: 'POST' });
+        setOffUI('송출 종료됨 (Signal: 0)');
+      } catch (e) {
+        status.textContent = '종료 요청 실패';
+      }
+    }
+
+    setInterval(async () => {
+      try {
+        const res = await fetch('/status');
+        const sig = (await res.text()).trim();
+        if (sig === '1' && !streaming) {
+          img.src = '/stream?t=' + Date.now();
+          img.style.display = 'block';
+          stopBtn.style.display = 'inline-block';
+          status.textContent = '송출 중 (Signal: 1)';
+          streaming = true;
+        } else if (sig !== '1' && streaming) {
+          setOffUI('송출 대기 (Signal: 0)');
+        } else if (!streaming) {
+          status.textContent = '송출 대기 (Signal: 0)';
+        }
+      } catch (e) {
+        status.textContent = '서버 연결 끊김';
+      }
+    }, 1000);
+  </script>
+</body>
+</html>
