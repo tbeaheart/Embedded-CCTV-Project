@@ -11,4 +11,10 @@
 * 외부 프로그램: 특정 이벤트 발생 시(객체 인식 신호) /tmp/cam_signal에 `1`을 기록
 * 브라우저 : 다음 1초 폴링에서 /tmp/cam_signal에 기록된 1을 인식하고 화면상태를 `송출 중`으로 전환
 `<img>`의 `src`를 `/stream`으로 설정하여 스트림 연결 요청 및 하단 스트림 종료 버튼 노출
-# 3. 
+## 3. 실시간 프레임 캡처 및 전송 루프
+* C++서버(`Cam_Stream.cc`): `GET/stream` 요청을 받으면 /dev/videoX 장치를 열고 (`cv::VideoCapture`)실행 인자로 받은 해상도를 적용
+* 프래임 인코딩 & 송신: `read_signal() == 1`일 동안 약 30fps 간격으로 프레임을 읽어 jpeg로 압축한뒤 HTTP`multipart/x-mixed-replace`형식으로 브라우저에 연속 전송
+## 4. 송출 중단 및 자원 해제(Signal = 0 복귀)
+* 중단 발생(2가지 경로):
+  * 외부 프로그램이 /tmp/cam_signal에 0을 기록할 경우
+  * 사용자가 브라우저 하단의 스트림 종료 버튼을 글릭 `POST/stop`-> 서버가 파일(/tmp/cam_signal)에 0을 기록)
