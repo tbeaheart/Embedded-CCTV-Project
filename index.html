@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RPi4 Local Stream</title>
+  <title>Raspberry Pi CCTV</title>
+
   <style>
     body {
       font-family: sans-serif;
@@ -13,85 +14,92 @@
       margin: 0;
       padding: 36px 16px;
     }
+
     h1 {
-      margin: 0 0 12px 0;
+      margin: 0 0 12px;
       font-size: 2rem;
       color: #263238;
     }
+
     .status {
       font-size: 1.05rem;
       font-weight: bold;
       margin-bottom: 20px;
       color: #546E7A;
     }
+
     .sensor-panel {
       width: 90vw;
       max-width: 600px;
-      margin: 0 auto 24px auto;
+      margin: 0 auto 24px;
       padding: 20px;
       background-color: #FFFFFF;
       border: 3px solid #CFD8DC;
       border-radius: 16px;
       box-sizing: border-box;
     }
+
     .sensor-panel h2 {
-      margin: 0 0 12px 0;
+      margin: 0 0 12px;
       font-size: 1.3rem;
       color: #263238;
     }
+
     #distance {
       font-size: 1.5rem;
       font-weight: bold;
       margin-bottom: 10px;
     }
+
     #warning {
       font-size: 1.1rem;
       font-weight: bold;
       color: #546E7A;
     }
+
     .video-frame {
-      display: block;
       width: 90vw;
       max-width: 1280px;
-      margin: 0 auto 24px auto;
+      margin: 0 auto 24px;
       padding: 6px;
       background-color: #FFFFFF;
       border: 4px solid #CFD8DC;
       border-radius: 20px;
       box-sizing: border-box;
     }
+
     .screen {
       width: 100%;
       aspect-ratio: 16 / 9;
       background-color: #000000;
       border-radius: 14px;
       overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    img {
+
+    #cam {
       display: none;
       width: 100%;
       height: 100%;
       object-fit: contain;
     }
-    .btn-stop {
-      display: none;
-      background-color: #FF8A80;
+
+    #waiting {
       color: #FFFFFF;
-      border: none;
-      border-radius: 12px;
-      padding: 12px 28px;
-      font-size: 1rem;
-      font-weight: bold;
-      cursor: pointer;
-    }
-    .btn-stop:hover {
-      background-color: #FF5252;
+      font-size: 1.2rem;
+      padding: 20px;
     }
   </style>
 </head>
+
 <body>
-  <h1>실시간 송출 화면</h1>
-  <div class="status" id="status">서버 상태 확인 중...</div>
+  <h1>Raspberry Pi CCTV</h1>
+
+  <div class="status" id="status">
+    서버 상태 확인 중...
+  </div>
 
   <div class="sensor-panel">
     <h2>초음파 거리 센서</h2>
@@ -101,63 +109,71 @@
 
   <div class="video-frame">
     <div class="screen">
-      <img id="cam" alt="Webcam Stream">
+      <div id="waiting">감지 대기 중입니다.</div>
+      <img id="cam" alt="CCTV 실시간 영상">
     </div>
   </div>
-
-  <button class="btn-stop" id="stopBtn" onclick="stopStream()">
-    스트림 종료
-  </button>
 
   <script>
     const img = document.getElementById('cam');
     const status = document.getElementById('status');
-    const stopBtn = document.getElementById('stopBtn');
+    const waiting = document.getElementById('waiting');
+
     const distanceText = document.getElementById('distance');
     const warningText = document.getElementById('warning');
 
     let streaming = false;
 
     function setOffUI(message) {
-      img.src = '';
+      img.removeAttribute('src');
       img.style.display = 'none';
-      stopBtn.style.display = 'none';
+
+      waiting.style.display = 'block';
+      waiting.textContent = '감지 대기 중입니다.';
+
       status.textContent = message;
       streaming = false;
     }
 
-    async function stopStream() {
-      try {
-        const res = await fetch('/stop', { method: 'POST' });
-        if (!res.ok) throw new Error('스트림 종료 요청 실패');
-        setOffUI('송출 종료됨 (Signal: 0)');
-      } catch (error) {
-        status.textContent = '종료 요청 실패';
-      }
+    function setOnUI() {
+      waiting.style.display = 'none';
+
+      img.src = '/stream?t=' + Date.now();
+      img.style.display = 'block';
+
+      status.textContent = '물체 감지 - 실시간 영상 송출 중';
+      streaming = true;
     }
 
     async function updateSensor() {
       try {
-        const res = await fetch('/sensor?t=' + Date.now(), { cache: 'no-store' });
-        if (!res.ok) throw new Error('센서 API 응답 오류');
+        const res = await fetch('/sensor?t=' + Date.now());
+
+        if (!res.ok) {
+          throw new Error('센서 API 오류');
+        }
 
         const data = await res.json();
 
         if (data.distance_valid && data.distance_cm !== null) {
           distanceText.textContent =
-            '현재 거리: ' + Number(data.distance_cm).toFixed(2) + ' cm';
+            '현재 거리: ' +
+            Number(data.distance_cm).toFixed(2) +
+            ' cm';
         } else {
           distanceText.textContent = '거리 측정 실패';
         }
 
         if (data.warning) {
-          warningText.textContent = '경고: 물체가 가까이 있습니다!';
+          warningText.textContent =
+            '경고: 물체가 가까이 있습니다!';
           warningText.style.color = '#D32F2F';
         } else {
           warningText.textContent = '안전 거리 (경고 없음)';
           warningText.style.color = '#546E7A';
         }
-      } catch (error) {
+
+      } catch (e) {
         distanceText.textContent = '센서 연결 실패';
         warningText.textContent = '센서 상태를 확인할 수 없습니다.';
         warningText.style.color = '#546E7A';
@@ -166,29 +182,30 @@
 
     async function updateCameraStatus() {
       try {
-        const res = await fetch('/status?t=' + Date.now(), { cache: 'no-store' });
-        if (!res.ok) throw new Error('카메라 상태 API 응답 오류');
+        const res = await fetch('/status?t=' + Date.now());
+
+        if (!res.ok) {
+          throw new Error('카메라 상태 API 오류');
+        }
 
         const signal = (await res.text()).trim();
 
         if (signal === '1' && !streaming) {
-          img.src = '/stream?t=' + Date.now();
-          img.style.display = 'block';
-          stopBtn.style.display = 'inline-block';
-          status.textContent = '송출 중 (Signal: 1)';
-          streaming = true;
+          setOnUI();
         } else if (signal !== '1' && streaming) {
           setOffUI('송출 대기 (Signal: 0)');
         } else if (!streaming) {
           status.textContent = '송출 대기 (Signal: 0)';
         }
-      } catch (error) {
-        status.textContent = '서버 연결 끊김';
+
+      } catch (e) {
+        setOffUI('서버 연결 끊김');
       }
     }
 
     updateSensor();
     updateCameraStatus();
+
     setInterval(updateSensor, 1000);
     setInterval(updateCameraStatus, 1000);
   </script>

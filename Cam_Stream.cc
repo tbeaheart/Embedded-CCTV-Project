@@ -4,318 +4,337 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
-#include <cerrno>
-#include <csignal>
-#include <cstdlib>
-#include <cstring>
+
 #include <fstream>
-#include <iostream>
-#include <mutex>
 #include <sstream>
-#include <string>
 #include <thread>
 #include <vector>
+#include <csignal>
+#include <cstdlib>
+#include <iostream>
 #include <chrono>
-
-namespace {
+#include <string>
+#include <chrono>
 
 constexpr int CAM_INDEX = 0;
 constexpr int PORT = 8080;
 constexpr int DEFAULT_WIDTH = 640;
 constexpr int DEFAULT_HEIGHT = 480;
 
-// GitHub 원본의 스트리밍 설정 유지
-constexpr int JPEG_QUALITY = 75;
-constexpr int FRAME_INTERVAL_MS = 33;
-constexpr int LISTEN_BACKLOG = 16;
-constexpr std::size_t REQ_BUF_SIZE = 2048;
-
 const char* SIGNAL_FILE = "/tmp/cam_signal";
 
 int g_frame_width = DEFAULT_WIDTH;
 int g_frame_height = DEFAULT_HEIGHT;
+
 SensorManager* g_sensor_manager = nullptr;
 
-volatile std::sig_atomic_t g_running = 1;
-std::mutex g_camera_mutex;
-
-void HandleSignal(int) {
-    g_running = 0;
-}
-
+// 상태 파일 읽기
 int read_signal() {
-    std::ifstream f(SIGNAL_FILE);
-    int val = 0;
-    if (f >> val) {
-        return val == 1 ? 1 : 0;
+    std::ifstream file(SIGNAL_FILE);
+    int value = 0;
+
+    if (file >> value) {
+        return value == 1 ? 1 : 0;
     }
+
     return 0;
 }
 
-bool ensure_signal_file() {
-    std::ifstream existing(SIGNAL_FILE);
-    if (existing.good()) {
-        return true; // 기존 외부 프로그램의 신호 값을 덮어쓰지 않음
-    }
-
-    std::ofstream created(SIGNAL_FILE);
-    if (!created) {
-        std::cerr << "신호 파일 생성 실패: " << SIGNAL_FILE << '\n';
-        return false;
-    }
-    created << "0";
-    return static_cast<bool>(created);
-}
-
+// HTML 파일 읽기
 std::string read_html() {
-    std::ifstream f("index.html");
-    if (!f) {
-        return "<!doctype html><html lang='ko'><meta charset='utf-8'>"
-               "<title>Error</title><body>index.html을 찾을 수 없습니다.</body></html>";
-    }
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
+    std::ifstream file("index.html");
+    std::stringstream stream;
+    stream << file.rdbuf();
+    return stream.str();
 }
 
-bool send_all(int sock, const char* data, std::size_t length) {
-    std::size_t sent = 0;
-    while (sent < length) {
-        const ssize_t n = send(sock, data + sent, length - sent, MSG_NOSIGNAL);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return false;
-        }
-        if (n == 0) return false;
-        sent += static_cast<std::size_t>(n);
-    }
-    return true;
-}
-
-bool send_text(int sock, const std::string& data) {
-    return send_all(sock, data.data(), data.size());
-}
-
-void send_response(int sock, const std::string& status,
+// HTTP 응답 전송
+void send_response(int client_sock,
                    const std::string& content_type,
                    const std::string& body) {
-    std::ostringstream response;
-    response << "HTTP/1.1 " << status << "\r\n"
-             << "Content-Type: " << content_type << "\r\n"
-             << "Content-Length: " << body.size() << "\r\n"
-             << "Connection: close\r\n\r\n"
-             << body;
-    send_text(sock, response.str());
+
+    std::string response =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: " + content_type + "\r\n"
+        "Content-Length: " + std::to_string(body.size()) +
+        "\r\nConnection: close\r\n\r\n" + body;
+
+    send(client_sock, response.c_str(), response.size(), MSG_NOSIGNAL);
 }
 
+// 클라이언트 요청 처리
 void handle_client(int client_sock) {
-    char buf[REQ_BUF_SIZE] = {};
-    const ssize_t received = read(client_sock, buf, sizeof(buf) - 1);
 
-    if (received <= 0) {
+    char buffer[1024] = {0};
+
+    if (read(client_sock, buffer, sizeof(buffer) - 1) <= 0) {
         close(client_sock);
         return;
     }
 
-    const std::string req(buf, static_cast<std::size_t>(received));
+    std::string request(buffer);
 
-    if (req.rfind("POST /stop", 0) == 0) {
-        std::ofstream f(SIGNAL_FILE);
-        if (!f) {
-            send_response(client_sock, "500 Internal Server Error",
-                          "text/plain; charset=utf-8", "signal file error");
+    // 센서 데이터 API
+    if (request.find("GET /sensor") == 0) {
+
+        SensorData data = g_sensor_manager->GetLatest();
+
+        std::ostringstream body;
+        body << "{\"distance_cm\":";
+
+        if (data.distance_valid) {
+            body << data.distance_cm;
         } else {
-            f << "0";
-            f.close();
-            send_response(client_sock, "200 OK", "text/plain; charset=utf-8", "0");
+            body << "null";
         }
-    }
-    else if (req.rfind("GET /sensor", 0) == 0) {
-        if (g_sensor_manager == nullptr) {
-            send_response(client_sock, "503 Service Unavailable",
-                          "application/json", "{\"error\":\"sensor unavailable\"}");
-        } else {
-            const SensorData data = g_sensor_manager->GetLatest();
-            std::ostringstream body;
-            body << "{\"distance_cm\":";
-            if (data.distance_valid) body << data.distance_cm;
-            else body << "null";
 
-            body << ",\"distance_valid\":"
-                 << (data.distance_valid ? "true" : "false")
-                 << ",\"warning\":"
-                 << (data.warning ? "true" : "false") << "}";
+        body << ",\"distance_valid\":"
+             << (data.distance_valid ? "true" : "false")
+             << ",\"warning\":"
+             << (data.warning ? "true" : "false")
+             << "}";
 
-            send_response(client_sock, "200 OK", "application/json",
-                          body.str());
-        }
+        send_response(
+            client_sock,
+            "application/json",
+            body.str()
+        );
     }
-    else if (req.rfind("GET /status", 0) == 0) {
-        send_response(client_sock, "200 OK", "text/plain",
-                      std::to_string(read_signal()));
+
+    // 카메라 상태 API
+    else if (request.find("GET /status") == 0) {
+
+        send_response(
+            client_sock,
+            "text/plain",
+            std::to_string(read_signal())
+        );
     }
-    else if (req.rfind("GET /stream", 0) == 0) {
+
+    // 카메라 영상 스트림
+    else if (request.find("GET /stream") == 0) {
+
+        // 상태값이 1일 때만 카메라 시작
         if (read_signal() != 1) {
-            send_response(client_sock, "503 Service Unavailable",
-                          "text/plain", "stream is stopped");
+            std::string response =
+                "HTTP/1.1 503 Service Unavailable\r\n"
+                "Connection: close\r\n\r\n";
+
+            send(
+                client_sock,
+                response.c_str(),
+                response.size(),
+                MSG_NOSIGNAL
+            );
+
             close(client_sock);
             return;
         }
 
-        // OpenCV VideoCapture는 단일 카메라 장치를 공유하므로 한 스트림만 허용
-        std::lock_guard<std::mutex> camera_lock(g_camera_mutex);
+        cv::VideoCapture camera(CAM_INDEX, cv::CAP_V4L2);
 
-        cv::VideoCapture cap(CAM_INDEX, cv::CAP_V4L2);
-        if (!cap.isOpened()) {
-            send_response(client_sock, "503 Service Unavailable",
-                          "text/plain", "camera open failed");
+        camera.set(cv::CAP_PROP_FRAME_WIDTH, g_frame_width);
+        camera.set(cv::CAP_PROP_FRAME_HEIGHT, g_frame_height);
+
+        if (!camera.isOpened()) {
             close(client_sock);
             return;
         }
 
-        cap.set(cv::CAP_PROP_FRAME_WIDTH, g_frame_width);
-        cap.set(cv::CAP_PROP_FRAME_HEIGHT, g_frame_height);
-
-        const std::string header =
+        std::string header =
             "HTTP/1.1 200 OK\r\n"
-            "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
-            "Cache-Control: no-cache\r\n"
-            "Connection: close\r\n\r\n";
+            "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n";
 
-        if (!send_text(client_sock, header)) {
-            cap.release();
+        if (send(
+            client_sock,
+            header.c_str(),
+            header.size(),
+            MSG_NOSIGNAL
+        ) <= 0) {
+            camera.release();
             close(client_sock);
             return;
         }
 
         cv::Mat frame;
-        std::vector<uchar> jpg;
+        std::vector<uchar> jpeg;
 
-        while (g_running && read_signal() == 1) {
-            if (!cap.read(frame) || frame.empty()) break;
+        // 상태값이 1인 동안에만 영상 송출
+        while (read_signal() == 1) {
 
-            if (!cv::imencode(".jpg", frame, jpg,
-                              {cv::IMWRITE_JPEG_QUALITY, JPEG_QUALITY})) {
-                continue;
+            if (!camera.read(frame) || frame.empty()) {
+                break;
             }
 
-            std::ostringstream part;
-            part << "--frame\r\n"
-                 << "Content-Type: image/jpeg\r\n"
-                 << "Content-Length: " << jpg.size() << "\r\n\r\n";
+            cv::imencode(
+                ".jpg",
+                frame,
+                jpeg,
+                {cv::IMWRITE_JPEG_QUALITY, 75}
+            );
 
-            if (!send_text(client_sock, part.str()) ||
-                !send_all(client_sock,
-                          reinterpret_cast<const char*>(jpg.data()), jpg.size()) ||
-                !send_text(client_sock, "\r\n")) {
+            std::string part =
+                "--frame\r\n"
+                "Content-Type: image/jpeg\r\n"
+                "Content-Length: " + std::to_string(jpeg.size()) +
+                "\r\n\r\n";
+
+            if (send(
+                client_sock,
+                part.c_str(),
+                part.size(),
+                MSG_NOSIGNAL
+            ) <= 0) {
+                break;
+            }
+
+            if (send(
+                client_sock,
+                jpeg.data(),
+                jpeg.size(),
+                MSG_NOSIGNAL
+            ) <= 0) {
+                break;
+            }
+
+            if (send(
+                client_sock,
+                "\r\n",
+                2,
+                MSG_NOSIGNAL
+            ) <= 0) {
                 break;
             }
 
             std::this_thread::sleep_for(
-                std::chrono::milliseconds(FRAME_INTERVAL_MS));
+                std::chrono::milliseconds(33)
+            );
         }
 
-        cap.release();
+        camera.release();
     }
+
+    // 메인 웹페이지
     else {
-        const std::string html = read_html();
-        send_response(client_sock, "200 OK", "text/html; charset=utf-8", html);
+
+        std::string html = read_html();
+
+        send_response(
+            client_sock,
+            "text/html; charset=utf-8",
+            html
+        );
     }
 
     close(client_sock);
 }
 
-} // namespace
-
 int main(int argc, char* argv[]) {
-    std::signal(SIGPIPE, SIG_IGN);
-    std::signal(SIGINT, HandleSignal);
-    std::signal(SIGTERM, HandleSignal);
 
-    // 실행 인자: ./cam_server [가로] [세로]
+    signal(SIGPIPE, SIG_IGN);
+
+    // 해상도 설정
     if (argc == 3) {
-        const int w = std::atoi(argv[1]);
-        const int h = std::atoi(argv[2]);
-        if (w <= 0 || h <= 0) {
-            std::cerr << "사용법: " << argv[0]
-                      << " [가로] [세로] (예: 1280 720)\n";
+
+        int width = std::atoi(argv[1]);
+        int height = std::atoi(argv[2]);
+
+        if (width <= 0 || height <= 0) {
+            std::cerr << "잘못된 해상도 설정\n";
             return 1;
         }
-        g_frame_width = w;
-        g_frame_height = h;
-    } else if (argc != 1) {
+
+        g_frame_width = width;
+        g_frame_height = height;
+    }
+    else if (argc != 1) {
         std::cerr << "사용법: " << argv[0] << " [가로] [세로]\n";
         return 1;
     }
 
-    if (!ensure_signal_file()) return 1;
+    // 서버 시작 전 카메라 대기 상태 설정
+    {
+        std::ofstream signal_file(SIGNAL_FILE);
+        if (!signal_file.is_open()) {
+            std::cerr << "카메라 상태 파일 생성 실패\n";
+            return 1;
+        }
 
+        signal_file << "0";
+    }
+
+    std::cout
+        << "서버 시작 (포트: " << PORT
+        << ", 해상도: " << g_frame_width
+        << "x" << g_frame_height << ")\n";
+
+    int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+
+    if (server_fd < 0) {
+        std::cerr << "소켓 생성 실패\n";
+        return 1;
+    }
+
+    int option = 1;
+
+    setsockopt(
+        server_fd,
+        SOL_SOCKET,
+        SO_REUSEADDR,
+        &option,
+        sizeof(option)
+    );
+
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = INADDR_ANY;
+    address.sin_port = htons(PORT);
+
+    if (bind(
+        server_fd,
+        (struct sockaddr*)&address,
+        sizeof(address)
+    ) < 0) {
+        std::cerr << "포트 연결 실패\n";
+        close(server_fd);
+        return 1;
+    }
+
+    if (listen(server_fd, 5) < 0) {
+        std::cerr << "서버 대기 설정 실패\n";
+        close(server_fd);
+        return 1;
+    }
+
+    // 센서 시작
     SensorManager sensor;
+
     if (!sensor.Start()) {
         std::cerr << "센서 초기화 실패\n";
+        close(server_fd);
         return 1;
     }
+
     g_sensor_manager = &sensor;
 
-    const int server_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (server_fd < 0) {
-        std::cerr << "socket 생성 실패: " << std::strerror(errno) << '\n';
-        sensor.Stop();
-        return 1;
-    }
+    std::cout << "센서 및 CCTV 서버 작동 중\n";
 
-    int opt = 1;
-    if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
-        std::cerr << "setsockopt 실패: " << std::strerror(errno) << '\n';
-        close(server_fd);
-        sensor.Stop();
-        return 1;
-    }
+    // 클라이언트 요청 대기
+    while (true) {
 
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons(PORT);
+        int client_sock = accept(
+            server_fd,
+            nullptr,
+            nullptr
+        );
 
-    if (bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-        std::cerr << "bind 실패 (포트 " << PORT << "): "
-                  << std::strerror(errno) << '\n';
-        close(server_fd);
-        sensor.Stop();
-        return 1;
-    }
-
-    if (listen(server_fd, LISTEN_BACKLOG) < 0) {
-        std::cerr << "listen 실패: " << std::strerror(errno) << '\n';
-        close(server_fd);
-        sensor.Stop();
-        return 1;
-    }
-
-    std::cout << "서버 시작 (포트: " << PORT << ", 해상도: "
-              << g_frame_width << "x" << g_frame_height << ")\n";
-
-    while (g_running) {
-        const int client_sock = accept(server_fd, nullptr, nullptr);
-        if (client_sock < 0) {
-            if (errno == EINTR) continue;
-            if (g_running) {
-                std::cerr << "accept 실패: " << std::strerror(errno) << '\n';
-            }
-            break;
-        }
-
-        try {
-            std::thread(handle_client, client_sock).detach();
-        } catch (const std::exception& e) {
-            std::cerr << "클라이언트 스레드 생성 실패: " << e.what() << '\n';
-            close(client_sock);
+        if (client_sock >= 0) {
+            std::thread(
+                handle_client,
+                client_sock
+            ).detach();
         }
     }
 
-    close(server_fd);
-    sensor.Stop();
-    g_sensor_manager = nullptr;
-    std::cout << "서버 종료\n";
     return 0;
 }
