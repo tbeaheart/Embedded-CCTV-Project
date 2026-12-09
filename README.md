@@ -1,7 +1,7 @@
 ## Embedded-CCTV-Project
 라즈베리파이 기반 초음파 센서, 버저, 웹 스트리밍이 포함된 cctv 프로젝트
 
-# CCTV_stream.cc 파일 설명
+# CCTV_stream.cc 파일 설명(수정되어 사용하지 않음)
 
 **설정 방법**
 ## 코드 변수
